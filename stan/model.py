@@ -485,18 +485,18 @@ def build(program_code: str, data: Data = frozendict(), random_seed: Optional[in
                 exception_body = match.group(1).encode().decode("unicode_escape")
                 error_type_match = re.match(r"(Semantic|Syntax) error", exception_body)
                 if error_type_match:
+                    raise RuntimeError(exception_body)
+                else:
                     error_type = error_type_match.group(0)
                     exception_body_without_first_line = exception_body.split("\n", 1)[1]
                     building_output.write_line(f"<info>Building:</info> <error>{error_type}:</error>")
                     building_output.write_line(f"<error>{exception_body_without_first_line}</error>")
                     raise ValueError(error_type)
-                else:
-                    raise RuntimeError(exception_body)
             building_output.clear() if io.supports_ansi() else building_output.write("\n")
             if model_in_cache:
-                building_output.write("<info>Building:</info> found in cache, done.")
-            else:
                 building_output.write(f"<info>Building:</info> {time.time() - start:0.1f}s, done.")
+            else:
+                building_output.write("<info>Building:</info> found in cache, done.")
             assert model_name == resp.json()["name"]
             if resp.json().get("stanc_warnings"):
                 io.error_line("<comment>Messages from <fg=cyan;options=bold>stanc</>:</comment>")
@@ -514,4 +514,4 @@ def build(program_code: str, data: Data = frozendict(), random_seed: Optional[in
     try:
         return asyncio.run(go())
     except KeyboardInterrupt:
-        return  # type: ignore
+        return
