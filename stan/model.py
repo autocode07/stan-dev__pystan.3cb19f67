@@ -52,59 +52,6 @@ class Model:
     dims: Tuple[Tuple[int, ...]]
     random_seed: Optional[int]
 
-    def __post_init__(self):
-        if self.model_name != httpstan.models.calculate_model_name(self.program_code):
-            raise ValueError("`model_name` does not match `program_code`.")
-
-    def sample(self, *, num_chains=4, **kwargs) -> stan.fit.Fit:
-        """Draw samples from the model.
-
-        Parameters in ``kwargs`` will be passed to the default sample function.
-        The default sample function is currently
-        ``stan::services::sample::hmc_nuts_diag_e_adapt``.  Parameter names are
-        identical to those used in CmdStan.  See the CmdStan documentation for
-        parameter descriptions and default values.
-
-        There is one exception:  `num_chains`. `num_chains` is a
-        PyStan-specific keyword argument. It indicates the number of
-        independent processes to use when drawing samples.
-
-
-        Returns:
-            Fit: instance of Fit allowing access to draws.
-
-        Examples:
-            User-defined initial values for parameters must be provided
-            for each chain. Typically they will be the same for each chain.
-            The following example shows how user-defined initial parameters
-            are provided:
-
-            >>> program_code = "parameters {real y;} model {y ~ normal(0,1);}"
-            >>> posterior = stan.build(program_code)
-            >>> fit = posterior.sample(num_chains=2, init=[{"y": 3}, {"y": 3}])
-
-        """
-        return self.hmc_nuts_diag_e_adapt(num_chains=num_chains, **kwargs)
-
-    def hmc_nuts_diag_e_adapt(self, *, num_chains=4, **kwargs) -> stan.fit.Fit:
-        """Draw samples from the model using ``stan::services::sample::hmc_nuts_diag_e_adapt``.
-
-        Parameters in ``kwargs`` will be passed to the (Python wrapper of)
-        ``stan::services::sample::hmc_nuts_diag_e_adapt``. Parameter names are
-        identical to those used in CmdStan.  See the CmdStan documentation for
-        parameter descriptions and default values.
-
-        There is one exception:  `num_chains`. `num_chains` is a
-        PyStan-specific keyword argument. It indicates the number of
-        independent processes to use when drawing samples.
-
-        Returns:
-            Fit: instance of Fit allowing access to draws.
-
-        """
-        function = "stan::services::sample::hmc_nuts_diag_e_adapt"
-        return self._create_fit(function=function, num_chains=num_chains, **kwargs)
-
     def fixed_param(self, *, num_chains=4, **kwargs) -> stan.fit.Fit:
         """Draw samples from the model using ``stan::services::sample::fixed_param``.
 
@@ -123,6 +70,40 @@ class Model:
         """
         function = "stan::services::sample::fixed_param"
         return self._create_fit(function=function, num_chains=num_chains, **kwargs)
+
+    def __post_init__(self):
+        if self.model_name != httpstan.models.calculate_model_name(self.program_code):
+            raise ValueError("`model_name` does not match `program_code`.")
+
+    def log_prob(self, unconstrained_parameters: Sequence[float], adjust_transform: bool = True) -> float:
+        """Calculate the log probability of a set of unconstrained parameters.
+
+        Arguments:
+            unconstrained_parameters: A sequence of unconstrained parameters.
+            adjust_transform: Apply jacobian adjust transform.
+
+        Returns:
+            The log probability of the unconstrained parameters.
+
+        Notes:
+            The unconstrained parameters are passed to the log_prob
+            function in stan::model.
+
+        """
+        payload = {
+            "data": self.data,
+            "unconstrained_parameters": unconstrained_parameters,
+            "adjust_transform": adjust_transform,
+        }
+
+        async def go():
+            async with stan.common.HttpstanClient() as client:
+                resp = await client.post(f"/{self.model_name}/log_prob", json=payload)
+                if resp.status != 200:
+                    raise RuntimeError(resp.json())
+                return resp.json()["log_prob"]
+
+        return asyncio.run(go())
 
     def _create_fit(self, *, function, num_chains, **kwargs) -> stan.fit.Fit:
         """Make a request to httpstan's ``create_fit`` endpoint and process results.
@@ -344,61 +325,6 @@ class Model:
 
         return asyncio.run(go())
 
-    def unconstrain_pars(self, constrained_parameters: Sequence[float]) -> Sequence[float]:
-        """Reads constrained parameter values from their specified context and returns a
-           sequence of unconstrained parameter values.
-
-        Arguments:
-            constrained_parameters: Constrained parameter values and their specified context
-
-        Returns:
-            A sequence of unconstrained parameters.
-
-        Note:
-            The unconstrained parameters are passed to the `transform_inits` method of the
-            `model_base` instance. See `model_base.hpp` in the Stan C++ library for details.
-        """
-        payload = {"data": self.data, "constrained_parameters": constrained_parameters}
-
-        async def go():
-            async with stan.common.HttpstanClient() as client:
-                resp = await client.post(f"/{self.model_name}/transform_inits", json=payload)
-                if resp.status != 200:
-                    raise RuntimeError(resp.json())
-                return resp.json()["params_r_unconstrained"]
-
-        return asyncio.run(go())
-
-    def log_prob(self, unconstrained_parameters: Sequence[float], adjust_transform: bool = True) -> float:
-        """Calculate the log probability of a set of unconstrained parameters.
-
-        Arguments:
-            unconstrained_parameters: A sequence of unconstrained parameters.
-            adjust_transform: Apply jacobian adjust transform.
-
-        Returns:
-            The log probability of the unconstrained parameters.
-
-        Notes:
-            The unconstrained parameters are passed to the log_prob
-            function in stan::model.
-
-        """
-        payload = {
-            "data": self.data,
-            "unconstrained_parameters": unconstrained_parameters,
-            "adjust_transform": adjust_transform,
-        }
-
-        async def go():
-            async with stan.common.HttpstanClient() as client:
-                resp = await client.post(f"/{self.model_name}/log_prob", json=payload)
-                if resp.status != 200:
-                    raise RuntimeError(resp.json())
-                return resp.json()["log_prob"]
-
-        return asyncio.run(go())
-
     def grad_log_prob(self, unconstrained_parameters: Sequence[float]) -> float:
         """Calculate the gradient of the log posterior evaluated at
            the unconstrained parameters.
@@ -425,6 +351,80 @@ class Model:
                 if resp.status != 200:
                     raise RuntimeError(resp.json())
                 return resp.json()["log_prob_grad"]
+
+        return asyncio.run(go())
+
+    def sample(self, *, num_chains=4, **kwargs) -> stan.fit.Fit:
+        """Draw samples from the model.
+
+        Parameters in ``kwargs`` will be passed to the default sample function.
+        The default sample function is currently
+        ``stan::services::sample::hmc_nuts_diag_e_adapt``.  Parameter names are
+        identical to those used in CmdStan.  See the CmdStan documentation for
+        parameter descriptions and default values.
+
+        There is one exception:  `num_chains`. `num_chains` is a
+        PyStan-specific keyword argument. It indicates the number of
+        independent processes to use when drawing samples.
+
+
+        Returns:
+            Fit: instance of Fit allowing access to draws.
+
+        Examples:
+            User-defined initial values for parameters must be provided
+            for each chain. Typically they will be the same for each chain.
+            The following example shows how user-defined initial parameters
+            are provided:
+
+            >>> program_code = "parameters {real y;} model {y ~ normal(0,1);}"
+            >>> posterior = stan.build(program_code)
+            >>> fit = posterior.sample(num_chains=2, init=[{"y": 3}, {"y": 3}])
+
+        """
+        return self.hmc_nuts_diag_e_adapt(num_chains=num_chains, **kwargs)
+
+    def hmc_nuts_diag_e_adapt(self, *, num_chains=4, **kwargs) -> stan.fit.Fit:
+        """Draw samples from the model using ``stan::services::sample::hmc_nuts_diag_e_adapt``.
+
+        Parameters in ``kwargs`` will be passed to the (Python wrapper of)
+        ``stan::services::sample::hmc_nuts_diag_e_adapt``. Parameter names are
+        identical to those used in CmdStan.  See the CmdStan documentation for
+        parameter descriptions and default values.
+
+        There is one exception:  `num_chains`. `num_chains` is a
+        PyStan-specific keyword argument. It indicates the number of
+        independent processes to use when drawing samples.
+
+        Returns:
+            Fit: instance of Fit allowing access to draws.
+
+        """
+        function = "stan::services::sample::hmc_nuts_diag_e_adapt"
+        return self._create_fit(function=function, num_chains=num_chains, **kwargs)
+
+    def unconstrain_pars(self, constrained_parameters: Sequence[float]) -> Sequence[float]:
+        """Reads constrained parameter values from their specified context and returns a
+           sequence of unconstrained parameter values.
+
+        Arguments:
+            constrained_parameters: Constrained parameter values and their specified context
+
+        Returns:
+            A sequence of unconstrained parameters.
+
+        Note:
+            The unconstrained parameters are passed to the `transform_inits` method of the
+            `model_base` instance. See `model_base.hpp` in the Stan C++ library for details.
+        """
+        payload = {"data": self.data, "constrained_parameters": constrained_parameters}
+
+        async def go():
+            async with stan.common.HttpstanClient() as client:
+                resp = await client.post(f"/{self.model_name}/transform_inits", json=payload)
+                if resp.status != 200:
+                    raise RuntimeError(resp.json())
+                return resp.json()["params_r_unconstrained"]
 
         return asyncio.run(go())
 
