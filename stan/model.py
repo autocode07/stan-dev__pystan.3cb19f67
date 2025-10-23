@@ -344,31 +344,6 @@ class Model:
 
         return asyncio.run(go())
 
-    def unconstrain_pars(self, constrained_parameters: Sequence[float]) -> Sequence[float]:
-        """Reads constrained parameter values from their specified context and returns a
-           sequence of unconstrained parameter values.
-
-        Arguments:
-            constrained_parameters: Constrained parameter values and their specified context
-
-        Returns:
-            A sequence of unconstrained parameters.
-
-        Note:
-            The unconstrained parameters are passed to the `transform_inits` method of the
-            `model_base` instance. See `model_base.hpp` in the Stan C++ library for details.
-        """
-        payload = {"data": self.data, "constrained_parameters": constrained_parameters}
-
-        async def go():
-            async with stan.common.HttpstanClient() as client:
-                resp = await client.post(f"/{self.model_name}/transform_inits", json=payload)
-                if resp.status != 200:
-                    raise RuntimeError(resp.json())
-                return resp.json()["params_r_unconstrained"]
-
-        return asyncio.run(go())
-
     def log_prob(self, unconstrained_parameters: Sequence[float], adjust_transform: bool = True) -> float:
         """Calculate the log probability of a set of unconstrained parameters.
 
